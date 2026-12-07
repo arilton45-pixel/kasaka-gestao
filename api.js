@@ -48,6 +48,7 @@ function message(status, d) {
   const code = d?.error_code || d?.code;
   if (code === "invalid_credentials") return "Email ou palavra-passe errados.";
   if (code === "mfa_verification_failed") return "Código errado ou já expirado.";
+  if (code === "otp_expired" || code === "otp_disabled") return "O link expirou ou já foi usado. Peça um novo à Direção.";
   if (status === 429) return "Demasiadas tentativas. Espere um pouco.";
   if (code === "PGRST202") return "O gestor ainda não está instalado na base de dados.";
   return "Não foi possível concluir. Tente de novo.";
@@ -78,6 +79,10 @@ export const team = (body) => call("/functions/v1/gestao-equipa", { method: "POS
 
 // Sessão vinda de um link de convite ou de nova palavra-passe.
 export function useLinkSession(access_token, refresh_token) { session = { access_token, refresh_token }; }
+// Link de convite do nosso domínio: troca o código do link por uma sessão.
+export async function verifyLink(token_hash, type) {
+  session = await call("/auth/v1/verify", { method: "POST", body: { type, token_hash }, auth: false });
+}
 export const setPassword = (password) => call("/auth/v1/user", { method: "PUT", body: { password } });
 
 export const rpc = (fn, args = {}) => call(`/rest/v1/rpc/${fn}`, { method: "POST", body: args });

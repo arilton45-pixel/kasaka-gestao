@@ -104,6 +104,11 @@ function fromLink() {
     login(p.get("error_code") === "otp_expired" ? "O link expirou ou já foi usado. Peça um novo à Direção." : "O link não é válido. Peça um novo à Direção.");
     return true;
   }
+  if (p.get("convite") && ["invite", "recovery"].includes(p.get("tipo"))) {
+    clean();
+    api.verifyLink(p.get("convite"), p.get("tipo")).then(newPassword, (e) => login(e.message));
+    return true;
+  }
   if (p.get("access_token") && ["invite", "recovery"].includes(p.get("type"))) {
     api.useLinkSession(p.get("access_token"), p.get("refresh_token"));
     clean();
