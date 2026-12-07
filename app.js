@@ -29,7 +29,7 @@ const STATUS = { aberto: "Aberto", pendente: "Pendente", aceite: "Aceite", em_cu
   cancelado: "Cancelado", expirado: "Expirado", aprovado: "Aprovado", rejeitado: "Recusado", aberta: "Aberta", tratada: "Tratada" };
 const ACTIONS = { ver_pedido: "Viu o pedido", ativar_profissional: "Ativou o profissional", suspender_profissional: "Suspendeu o profissional",
   aprovar_candidatura: "Aprovou a candidatura", recusar_candidatura: "Recusou a candidatura", abrir_identidade: "Abriu documentos",
-  aprovar_identidade: "Aprovou a identidade", recusar_identidade: "Recusou a identidade", fechar_denuncia: "Fechou a denúncia", mudar_equipa: "Mudou a equipa", exportar_relatorio: "Exportou relatório" };
+  aprovar_identidade: "Aprovou a identidade", recusar_identidade: "Recusou a identidade", fechar_denuncia: "Fechou a denúncia", mudar_equipa: "Mudou a equipa", convidar_equipa: "Convidou para a equipa", novo_link_equipa: "Criou novo link de acesso", repor_codigo_equipa: "Repôs o segundo código", exportar_relatorio: "Exportou relatório" };
 const when = (s) => s ? new Intl.DateTimeFormat("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Africa/Luanda" }).format(new Date(s)) : "—";
 const kz = (n) => n === null || n === undefined ? "—" : `${Number(n).toLocaleString("de-DE")} Kz`;
 const tag = (s) => h("span", { className: `tag t-${s}` }, STATUS[s] ?? s ?? "—");
@@ -93,6 +93,37 @@ function login(note) {
   shellLogin(h("h1", {}, "Entrar"), note ? h("p", { className: "muted" }, note) : null, f,
     demo ? h("p", { className: "muted" }, "Demonstração com dados inventados: qualquer email, palavra-passe e código servem.") : null);
   email.focus();
+}
+
+// Quem abre um link de convite ou de nova palavra-passe chega aqui com a sessão no endereço.
+function fromLink() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const clean = () => history.replaceState(null, "", location.pathname + location.search);
+  if (p.get("error") || p.get("error_code")) {
+    clean();
+    login(p.get("error_code") === "otp_expired" ? "O link expirou ou já foi usado. Peça um novo à Direção." : "O link não é válido. Peça um novo à Direção.");
+    return true;
+  }
+  if (p.get("access_token") && ["invite", "recovery"].includes(p.get("type"))) {
+    api.useLinkSession(p.get("access_token"), p.get("refresh_token"));
+    clean();
+    newPassword();
+    return true;
+  }
+  return false;
+}
+
+function newPassword() {
+  const a = h("input", { type: "password", id: "np1", autocomplete: "new-password", minLength: 10, required: true });
+  const b2 = h("input", { type: "password", id: "np2", autocomplete: "new-password", minLength: 10, required: true });
+  const b = h("button", { className: "btn", type: "submit" }, "Guardar e continuar");
+  shellLogin(h("h1", {}, "Crie a sua palavra-passe"), h("p", { className: "muted" }, "Pelo menos 10 letras ou números. Se já usa a app KASAKA com este email, a palavra-passe da app também passa a ser esta."),
+    h("form", { onsubmit: (e) => {
+      e.preventDefault();
+      if (a.value !== b2.value) { toast("As duas palavras-passe não são iguais.", true); return; }
+      run(b, async () => { await api.setPassword(a.value); a.value = b2.value = ""; await second(); });
+    } }, h("label", { htmlFor: "np1" }, "Palavra-passe"), a, h("label", { htmlFor: "np2" }, "Repita a palavra-passe"), b2, b));
+  a.focus();
 }
 
 async function second() {
@@ -355,17 +386,39 @@ function endOf(st) {
 
 async function pStaff() {
   const rows = await api.rpc("gestao_staff");
+  // Mostra o link uma vez: quem o abrir cria a palavra-passe e o segundo código.
+  const showLink = (who, link) => {
+    const i = h("input", { id: "lk", value: link, readOnly: true });
+    open(h("h2", {}, `Link de acesso para ${who}`), h("p", {}, "Envie-o a essa pessoa, por WhatsApp ou email. Vale 24 horas e só funciona uma vez."),
+      h("label", { htmlFor: "lk" }, "Link"), i, h("p", { className: "muted" }, "Quem tiver o link entra como essa pessoa até ela criar a palavra-passe: não o publique nem o envie para grupos."),
+      h("div", { className: "row" }, small("Copiar link", (b) => run(b, () => navigator.clipboard.writeText(link), "Link copiado.")), closeBtn()));
+    i.select();
+  };
+  const invite = () => {
+    const em = h("input", { type: "email", id: "s1", required: true, maxLength: 120 });
+    const nm = h("input", { id: "s2", required: true, minLength: 2, maxLength: 80 });
+    const rl = h("select", { id: "s3" }, Object.entries(ROLES).map(([k, t]) => h("option", { value: k, selected: k === "apoio" }, t)));
+    const b = h("button", { className: "btn", type: "submit" }, "Criar link de acesso");
+    open(h("h2", {}, "Convidar pessoa"), h("p", { className: "muted" }, "Se o email ainda não tiver conta, é criada agora. Se já usar a app, aproveita a mesma conta."),
+      h("form", { onsubmit: (e) => { e.preventDefault(); run(b, async () => { const r = await api.team({ action: "convidar", email: em.value, name: nm.value, role: rl.value }); showLink(nm.value, r.link); }); } },
+        h("label", { htmlFor: "s1" }, "Email"), em, h("label", { htmlFor: "s2" }, "Nome"), nm, h("label", { htmlFor: "s3" }, "Papel"), rl, h("div", { className: "row" }, b, closeBtn())));
+    em.focus();
+  };
+  const actions = (s) => s.me ? h("span", { className: "muted" }, "É você") : h("div", { className: "row" },
+    small("Mudar", () => form(s), "ghost"),
+    small("Novo link", (b) => run(b, async () => { const r = await api.team({ action: "link", email: s.email }); showLink(s.name, r.link); }), "ghost"),
+    small("Repor código", () => confirmBox(`Repor o segundo código de ${s.name}?`, "Use-o se a pessoa perdeu ou trocou de telemóvel. Na próxima entrada, ela lê um código QR novo.", "Repor", true, () => api.team({ action: "repor_codigo", email: s.email }), "Segundo código reposto."), "danger"));
   const form = (s) => {
     const em = h("input", { type: "email", id: "s1", value: s?.email ?? "", readOnly: !!s, required: true });
     const nm = h("input", { id: "s2", value: s?.name ?? "", required: true, minLength: 2, maxLength: 80 });
     const rl = h("select", { id: "s3" }, Object.entries(ROLES).map(([k, t]) => h("option", { value: k, selected: k === (s?.role ?? "apoio") }, t)));
     const ac = h("input", { type: "checkbox", id: "s4", checked: s?.active ?? true });
     const b = h("button", { className: "btn", type: "submit" }, "Guardar");
-    open(h("h2", {}, s ? `Mudar ${s.name}` : "Juntar pessoa"), s ? null : h("p", { className: "muted" }, "A conta tem de existir primeiro no Supabase, com o email confirmado."),
+    open(h("h2", {}, `Mudar ${s.name}`),
       h("form", { onsubmit: (e) => { e.preventDefault(); run(b, async () => { await api.rpc("gestao_set_staff", { p_email: em.value, p_name: nm.value, p_role: rl.value, p_active: ac.checked }); dlg.close(); go(); }, "Equipa atualizada."); } },
         h("label", { htmlFor: "s1" }, "Email"), em, h("label", { htmlFor: "s2" }, "Nome"), nm, h("label", { htmlFor: "s3" }, "Papel"), rl, h("label", { className: "check" }, ac, "Pode entrar"), h("div", { className: "row" }, b, closeBtn())));
   };
-  return [h("div", { className: "row" }, small("Juntar pessoa", () => form(null))), table(["Nome", "Email", "Papel", "Acesso", ""], rows.map((s) => [s.name, s.email, ROLES[s.role], s.active ? "Ativo" : "Desligado", s.me ? h("span", { className: "muted" }, "É você") : small("Mudar", () => form(s), "ghost")]), "Sem equipa.")];
+  return [h("div", { className: "row" }, small("Convidar pessoa", invite)), table(["Nome", "Email", "Papel", "Acesso", ""], rows.map((s) => [s.name, s.email, ROLES[s.role], s.active ? "Ativo" : "Desligado", actions(s)]), "Sem equipa.")];
 }
 
 async function pLog() {
@@ -374,4 +427,4 @@ async function pLog() {
     table(["Quando", "Quem", "Ação", "Alvo", "Detalhes"], rows.map((l) => [when(l.at), l.staff_name, ACTIONS[l.action] ?? l.action, l.target ?? "—", Object.entries(l.details ?? {}).map(([k, v]) => `${k}: ${v}`).join(" · ")]), "Ainda sem ações.")];
 }
 
-login();
+if (!fromLink()) login();

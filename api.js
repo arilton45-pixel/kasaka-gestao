@@ -10,7 +10,7 @@ let onExpired = () => {};
 
 export const setOnExpired = (fn) => { onExpired = fn; };
 
-async function call(path, { method = "GET", body, auth = true, retry = true } = {}) {
+async function call(path, { method = "GET", body, auth = true, retry = true, own = false } = {}) {
   let res;
   try {
     res = await fetch(URL_ + path, {
@@ -27,7 +27,7 @@ async function call(path, { method = "GET", body, auth = true, retry = true } = 
     throw new Error("Sem ligação ao servidor. Verifique a internet.");
   }
   if (res.status === 401 && auth && session && retry) {
-    if (await refresh()) return call(path, { method, body, auth, retry: false });
+    if (await refresh()) return call(path, { method, body, auth, retry: false, own });
     session = null;
     onExpired();
     throw new Error("A sessão terminou. Entre de novo.");
@@ -35,7 +35,8 @@ async function call(path, { method = "GET", body, auth = true, retry = true } = 
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* resposta sem JSON */ }
-  if (!res.ok) throw new Error(message(res.status, data));
+  // As nossas funções do servidor já respondem com a mensagem em português.
+  if (!res.ok) throw new Error(own && typeof data?.error === "string" ? data.error : message(res.status, data));
   return data;
 }
 
@@ -71,6 +72,13 @@ function refresh() {
   })();
   return refreshing;
 }
+
+// Gestão da equipa (convites, links, segundo código): só a Direção, verificado no servidor.
+export const team = (body) => call("/functions/v1/gestao-equipa", { method: "POST", body, own: true });
+
+// Sessão vinda de um link de convite ou de nova palavra-passe.
+export function useLinkSession(access_token, refresh_token) { session = { access_token, refresh_token }; }
+export const setPassword = (password) => call("/auth/v1/user", { method: "PUT", body: { password } });
 
 export const rpc = (fn, args = {}) => call(`/rest/v1/rpc/${fn}`, { method: "POST", body: args });
 
