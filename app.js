@@ -183,6 +183,7 @@ const PAGES = {
   candidaturas: { t: "Candidaturas", r: ["direcao", "operacoes"], f: pApps },
   identidade: { t: "Identidade", r: ["direcao", "operacoes"], f: pIds },
   denuncias: { t: "Denúncias", r: ["direcao", "operacoes", "apoio"], f: pReports },
+  pagamentos: { t: "Pagamentos", r: ["direcao", "financas"], f: pPayments },
   relatorios: { t: "Relatórios", r: ["direcao", "operacoes", "financas"], f: pReport },
   equipa: { t: "Equipa", r: ["direcao"], f: pStaff },
   registo: { t: "Registo", r: ["direcao"], f: pLog },
@@ -310,6 +311,28 @@ async function pReports() {
   const rows = await api.rpc("gestao_reports");
   return table(["Data", "Motivo", "De", "Sobre", "Pedido", "Estado", ""], rows.map((r) => [when(r.created_at), h("div", {}, h("b", {}, r.reason), r.details ? h("p", {}, r.details) : null), r.from_name, r.about_name, r.order_id ? small(`N.º ${r.order_id}`, (b) => run(b, () => order(r.order_id)), "ghost") : "—", tag(r.status),
     r.status === "aberta" ? small("Fechar", () => ask("Fechar denúncia", "O que foi feito? (fica no registo)", "Fechar denúncia", false, (n) => api.rpc("gestao_close_report", { p_id: r.id, p_note: n }), "Denúncia fechada.")) : ""]), "Sem denúncias.");
+}
+
+// ───────── Pagamentos ─────────
+const PAY_METHOD = { multicaixa_express: "Multicaixa Express", referencia: "Referência", paypay: "PayPay" };
+const PAY_STATE = { criado: "A começar", pendente: "À espera", pago: "Pago", falhou: "Recusado", expirado: "Expirou", cancelado: "Anulado",
+  divergente: "Valor diferente", reembolso_pedido: "A devolver", reembolsado: "Devolvido" };
+let payFilter = "reembolso_pedido";
+
+async function pPayments() {
+  const rows = await api.rpc("gestao_payments", { p_status: payFilter });
+  const pick = h("div", { className: "tabs" }, [["reembolso_pedido", "A devolver"], ["divergente", "Valor diferente"], ["pago", "Pagos"], ["", "Todos"]]
+    .map(([k, t]) => h("a", { href: "#pagamentos", "aria-current": k === payFilter ? "page" : null, onclick: (e) => { e.preventDefault(); payFilter = k; go(); } }, t)));
+  const list = table(["Data", "Pedido", "Cliente / profissional", "Meio", "Valor", "Estado", ""], rows.map((p) => [when(p.created_at),
+    small(`N.º ${p.order_id}`, (b) => run(b, () => order(p.order_id)), "ghost"),
+    h("div", {}, h("b", {}, p.client_name ?? "—"), h("p", {}, p.pro_name ?? "—")),
+    PAY_METHOD[p.method] ?? p.method, kz(p.amount_kz),
+    h("div", {}, tag(PAY_STATE[p.status] ?? p.status), p.refund_reason ? h("p", {}, p.refund_reason) : null, p.failure ? h("p", {}, p.failure) : null, p.refund_ref ? h("p", {}, `Ref.: ${p.refund_ref}`) : null),
+    ["reembolso_pedido", "divergente"].includes(p.status)
+      ? small("Marcar devolvido", () => ask(`Devolução do pedido n.º ${p.order_id}`, "Referência da devolução no serviço de pagamentos (fica no registo)", "Marcar devolvido", false,
+          (r) => api.rpc("gestao_mark_refunded", { p_id: p.id, p_ref: r }), "Devolução registada."))
+      : ""]), "Nada nesta lista.");
+  return h("div", {}, pick, h("p", { className: "muted" }, "Faça a devolução no serviço de pagamentos e registe aqui a referência. O pagamento ao profissional é feito depois do serviço concluído."), list);
 }
 
 // ───────── Relatórios ─────────
