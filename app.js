@@ -29,7 +29,7 @@ const STATUS = { aberto: "Aberto", pendente: "Pendente", aceite: "Aceite", em_cu
   cancelado: "Cancelado", expirado: "Expirado", aprovado: "Aprovado", rejeitado: "Recusado", aberta: "Aberta", tratada: "Tratada" };
 const ACTIONS = { ver_pedido: "Viu o pedido", ativar_profissional: "Ativou o profissional", suspender_profissional: "Suspendeu o profissional",
   aprovar_candidatura: "Aprovou a candidatura", recusar_candidatura: "Recusou a candidatura", abrir_identidade: "Abriu documentos",
-  aprovar_identidade: "Aprovou a identidade", recusar_identidade: "Recusou a identidade", fechar_denuncia: "Fechou a denúncia", mudar_equipa: "Mudou a equipa", convidar_equipa: "Convidou para a equipa", novo_link_equipa: "Criou novo link de acesso", repor_codigo_equipa: "Repôs o segundo código", exportar_relatorio: "Exportou relatório" };
+  aprovar_identidade: "Aprovou a identidade", recusar_identidade: "Recusou a identidade", fechar_denuncia: "Fechou a denúncia", mudar_equipa: "Mudou a equipa", convidar_equipa: "Convidou para a equipa", novo_link_equipa: "Criou novo link de acesso", repor_codigo_equipa: "Repôs o segundo código", exportar_relatorio: "Exportou relatório", marcar_reembolso: "Registou uma devolução", mudar_campanha: "Mudou uma campanha" };
 const when = (s) => s ? new Intl.DateTimeFormat("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Africa/Luanda" }).format(new Date(s)) : "—";
 const kz = (n) => n === null || n === undefined ? "—" : `${Number(n).toLocaleString("de-DE")} Kz`;
 const tag = (s) => h("span", { className: `tag t-${s}` }, STATUS[s] ?? s ?? "—");
@@ -184,6 +184,7 @@ const PAGES = {
   identidade: { t: "Identidade", r: ["direcao", "operacoes"], f: pIds },
   denuncias: { t: "Denúncias", r: ["direcao", "operacoes", "apoio"], f: pReports },
   pagamentos: { t: "Pagamentos", r: ["direcao", "financas"], f: pPayments },
+  campanhas: { t: "Campanhas", g: "pagamentos", r: ["direcao", "financas"], f: pCampaigns },
   relatorios: { t: "Relatórios", r: ["direcao", "operacoes", "financas"], f: pReport },
   equipa: { t: "Equipa", r: ["direcao"], f: pStaff },
   registo: { t: "Registo", r: ["direcao"], f: pLog },
@@ -333,6 +334,47 @@ async function pPayments() {
           (r) => api.rpc("gestao_mark_refunded", { p_id: p.id, p_ref: r }), "Devolução registada."))
       : ""]), "Nada nesta lista.");
   return h("div", {}, pick, h("p", { className: "muted" }, "Faça a devolução no serviço de pagamentos e registe aqui a referência. O pagamento ao profissional é feito depois do serviço concluído."), list);
+}
+
+// ───────── Campanhas ─────────
+const CAMPAIGN = {
+  fundador: { t: "Fundador KASAKA", d: "Comissão a 0% nos primeiros serviços pagos pela app, para os primeiros profissionais aprovados.", who: "Profissionais" },
+  primeiro_servico: { t: "Primeiro serviço", d: "Desconto para clientes novos. O profissional recebe sobre o preço completo.", who: "Clientes" },
+  indicacao: { t: "Indicação", d: "Crédito para quem indica, depois de o amigo concluir o primeiro serviço.", who: "Créditos" },
+};
+
+async function pCampaigns() {
+  const rows = await api.rpc("gestao_campaigns");
+  const day = (s) => s ? pt(s) : "—";
+  const state = (c) => c.live ? "A decorrer" : !c.active ? "Desligada" : today() < c.starts_on ? "Marcada" : "Terminou";
+  const rule = (c) => c.key === "fundador" ? `${c.services_each} serviços por pessoa` : `${kz(c.amount_kz)}, em serviços de ${kz(c.min_price_kz)} ou mais`;
+  return [h("p", { className: "muted" }, "A app aplica tudo sozinha e para quando chega à data-limite, ao número de pessoas ou à verba. Só a Direção muda as campanhas."),
+    table(["Campanha", "Estado", "Regra", "Usos", "Verba usada", "Datas", ""], rows.map((c) => [
+      h("div", {}, h("b", {}, CAMPAIGN[c.key].t), h("p", {}, CAMPAIGN[c.key].d)), tag(state(c)), rule(c),
+      `${c.uses} de ${c.max_uses}`, `${kz(c.spent_kz)} de ${kz(c.budget_kz)}`, `${day(c.starts_on)} a ${day(c.ends_on)}`,
+      me.role === "direcao" ? small("Mudar", () => editCampaign(c)) : ""]), "Sem campanhas.")];
+}
+
+function editCampaign(c) {
+  const f = c.key === "fundador";
+  const num = (id, v, min) => h("input", { type: "number", id, value: v, min, step: 1, required: true });
+  const amount = num("c1", c.amount_kz, 1), minP = num("c2", c.min_price_kz, 0), each = num("c3", c.services_each, 1);
+  const max = num("c4", c.max_uses, 1), budget = num("c5", c.budget_kz, 0);
+  const from = h("input", { type: "date", id: "c6", value: c.starts_on ?? "" }), to = h("input", { type: "date", id: "c7", value: c.ends_on ?? "" });
+  const on = h("input", { type: "checkbox", id: "c8", checked: c.active });
+  const b = h("button", { className: "btn", type: "submit" }, "Guardar");
+  const lab = (id, t) => h("label", { htmlFor: id }, t);
+  open(h("h2", {}, CAMPAIGN[c.key].t), h("form", { onsubmit: (e) => {
+    e.preventDefault();
+    run(b, async () => {
+      await api.rpc("gestao_set_campaign", { p_key: c.key, p_active: on.checked, p_amount: f ? 0 : Number(amount.value), p_max: Number(max.value),
+        p_services: f ? Number(each.value) : 1, p_budget: Number(budget.value), p_min: f ? 0 : Number(minP.value), p_from: from.value || null, p_to: to.value || null });
+      dlg.close(); go();
+    }, "Campanha guardada.");
+  } },
+    f ? [lab("c3", "Serviços sem comissão, por profissional"), each] : [lab("c1", "Valor de cada um (Kz)"), amount, lab("c2", "Preço mínimo do serviço (Kz)"), minP],
+    lab("c4", `${CAMPAIGN[c.key].who}, no máximo`), max, lab("c5", "Verba total (Kz)"), budget, lab("c6", "Começa"), from, lab("c7", "Data-limite"), to,
+    h("label", { className: "check" }, on, "Campanha ligada"), h("div", { className: "row" }, b, closeBtn())));
 }
 
 // ───────── Relatórios ─────────
