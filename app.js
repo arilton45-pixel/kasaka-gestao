@@ -417,7 +417,10 @@ async function pReport() {
   const move = (back) => { st.ref = back ? plus(period(st.kind, st.ref).from, -1) : plus(endOf(st), 1); if (st.ref > today()) st.ref = today(); go(); };
   const controls = h("div", { className: "filters noprint" }, kind, st.kind === "datas" ? [date("from", "De"), date("to", "Até")] : [small("‹ Anterior", () => move(true), "ghost"), date("ref", "Dia dentro do período"), endOf(st) < today() ? small("Seguinte ›", () => move(false), "ghost") : null]);
   if (span(r.from, r.to) > 366) return [controls, h("p", { className: "err" }, "Escolha um período até 1 ano.")];
-  const d = await api.rpc("gestao_report", { p_from: r.from, p_to: r.to, p_prev_from: r.pf, p_prev_to: r.pt });
+  // As zonas vêm à parte: se falharem, o resto do relatório aparece na mesma.
+  const [d, zonas] = await Promise.all([
+    api.rpc("gestao_report", { p_from: r.from, p_to: r.to, p_prev_from: r.pf, p_prev_to: r.pt }),
+    api.rpc("gestao_zones", { p_from: r.from, p_to: r.to }).catch(() => null)]);
   const label = `${KINDS[st.kind]} · ${r.from === r.to ? pt(r.from) : `${pt(r.from)} a ${pt(r.to)}`}`;
   const n = d.now, p = d.prev, pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "—";
   const diff = (a, b) => { if (a === null || a === undefined || b === null || b === undefined) return ""; if (a === b) return "igual"; if (!b) return "antes 0"; const v = Math.round((a - b) / b * 100); return `${v > 0 ? "+" : ""}${v}%`; };
@@ -431,7 +434,7 @@ async function pReport() {
     await api.rpc("gestao_report_exported", { p_label: label });
     const c = (v) => { let s = v === null || v === undefined ? "" : String(v); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(,\d+)?$/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
     const raw = (v) => typeof v === "number" ? String(v).replace(".", ",") : v;
-    const L = [["KASAKA", label], ["Comparado com", `${pt(r.pf)} a ${pt(r.pt)}`], [], ["Indicador", "Período", "Anterior"], ...rows.map(([t, k]) => [t, raw(n[k]), raw(p[k])]), [], ["Categoria", "Pedidos", "Concluídos", "Cancelados", ...(d.money ? ["Valor Kz"] : [])], ...d.categorias.map((x) => [x.categoria, x.pedidos, x.concluidos, x.cancelados, ...(d.money ? [x.valor] : [])]), [], ["Profissional", "Concluídos", ...(d.money ? ["Valor Kz"] : [])], ...d.profissionais.map((x) => [x.nome, x.concluidos, ...(d.money ? [x.valor] : [])]), [], ["Dia", "Pedidos", "Concluídos"], ...d.dias.map((x) => [pt(x.dia), x.pedidos, x.concluidos])];
+    const L = [["KASAKA", label], ["Comparado com", `${pt(r.pf)} a ${pt(r.pt)}`], [], ["Indicador", "Período", "Anterior"], ...rows.map(([t, k]) => [t, raw(n[k]), raw(p[k])]), [], ["Categoria", "Pedidos", "Concluídos", "Cancelados", ...(d.money ? ["Valor Kz"] : [])], ...d.categorias.map((x) => [x.categoria, x.pedidos, x.concluidos, x.cancelados, ...(d.money ? [x.valor] : [])]), [], ...(zonas ? [["Zona", "Profissionais", "Disponíveis agora", "Pedidos", "Com oferta", "Concluídos", ...(d.money ? ["Valor Kz"] : [])], ...zonas.map((x) => [x.zona, x.profissionais, x.disponiveis, x.pedidos, x.com_oferta, x.concluidos, ...(d.money ? [x.valor] : [])]), []] : []), ["Profissional", "Concluídos", ...(d.money ? ["Valor Kz"] : [])], ...d.profissionais.map((x) => [x.nome, x.concluidos, ...(d.money ? [x.valor] : [])]), [], ["Dia", "Pedidos", "Concluídos"], ...d.dias.map((x) => [pt(x.dia), x.pedidos, x.concluidos])];
     const url = URL.createObjectURL(new Blob(["\ufeff" + L.map((x) => x.map(c).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
     h("a", { href: url, download: `kasaka-relatorio-${r.from}-a-${r.to}.csv` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
@@ -442,9 +445,11 @@ async function pReport() {
     h("h2", {}, many ? "Pedidos por mês" : "Pedidos por dia"), h("div", { className: `bars ${bars.length > 14 ? "dense" : ""}` }, bars.map(([t, v]) => { const i = h("i"); i.style.height = `${Math.max(2, Math.round(v / max * 120))}px`; return h("div", { title: `${t}: ${v}` }, h("b", {}, v), i, h("span", {}, t)); })),
     more("Resumo", table(["Indicador", "Período", "Anterior", "Diferença"], rows.map(([t, k, f]) => [t, f(n[k]), f(p[k]), diff(n[k], p[k])]), "")),
     more("Por categoria", table(["Categoria", "Pedidos", "Concluídos", "Cancelados", ...(d.money ? ["Valor"] : [])], d.categorias.map((x) => [x.categoria, x.pedidos, x.concluidos, x.cancelados, ...(d.money ? [kz(x.valor)] : [])]), "Sem pedidos neste período.")),
+    more("Por zona", zonas ? [table(["Zona", "Profissionais", "Disponíveis agora", "Pedidos", "Com oferta", "Concluídos", ...(d.money ? ["Valor"] : [])], zonas.map((x) => [x.zona, x.profissionais, x.disponiveis, x.pedidos, pct(x.com_oferta, x.pedidos), x.concluidos, ...(d.money ? [kz(x.valor)] : [])]), ""),
+      h("p", { className: "muted" }, "Zona aproximada, pelo centro mais próximo. Os profissionais contam-se como estão hoje, pela última localização; os pedidos, pelo período escolhido.")] : h("p", { className: "muted" }, "Não foi possível carregar os números por zona.")),
     more("Profissionais com mais serviços", table(["Profissional", "Concluídos", ...(d.money ? ["Valor"] : [])], d.profissionais.map((x) => [x.nome, x.concluidos, ...(d.money ? [kz(x.valor)] : [])]), "Sem serviços concluídos.")),
     d.motivos.length ? more("Porque cancelaram", table(["Motivo", "Vezes"], d.motivos.map((x) => [x.motivo, x.total]), "")) : [],
-    h("p", { className: "muted" }, "Conta os pedidos criados no período, no estado em que estão agora. A comissão é calculada; não é dinheiro já recebido.")].flat();
+    h("p", { className: "muted" }, "Conta os pedidos criados no período, no estado em que estão agora. A comissão é calculada; não é dinheiro já recebido.")].flat(2);
 }
 const more = (t, body) => [h("h2", {}, t), body];
 function byMonth(dias) { const m = new Map(); for (const x of dias) { const k = x.dia.slice(0, 7); m.set(k, (m.get(k) ?? 0) + x.pedidos); } return [...m].map(([k, v]) => [k.slice(5) + "/" + k.slice(2, 4), v]); }
